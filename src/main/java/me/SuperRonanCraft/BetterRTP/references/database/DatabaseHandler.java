@@ -13,6 +13,7 @@ public class DatabaseHandler {
 
     public void load() {
         AsyncHandler.async(() -> {
+            if (!BetterRTP.getInstance().getCooldowns().openStorage()) return;
             databasePlayers.load();
             databaseCooldowns.load();
             databaseQueue.load();

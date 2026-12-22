@@ -14,6 +14,7 @@ import me.SuperRonanCraft.BetterRTP.references.file.FileOther;
 import me.SuperRonanCraft.BetterRTP.references.helpers.HelperRTP;
 import me.SuperRonanCraft.BetterRTP.references.helpers.HelperRTP_Check;
 import me.SuperRonanCraft.BetterRTP.references.rtpinfo.PermissionGroup;
+import me.SuperRonanCraft.BetterRTP.references.rtpinfo.NewcomerLanding;
 import me.SuperRonanCraft.BetterRTP.references.rtpinfo.worlds.RTPWorld;
 import me.SuperRonanCraft.BetterRTP.references.rtpinfo.worlds.WORLD_TYPE;
 import me.SuperRonanCraft.BetterRTP.references.rtpinfo.worlds.WorldDefault;
@@ -22,9 +23,12 @@ import me.SuperRonanCraft.BetterRTP.references.rtpinfo.worlds.WorldPlayer;
 public class RTP {
 
     @Getter final RTPTeleport teleport = new RTPTeleport();
+    @Getter private final SurvivalEntry entry = new SurvivalEntry();
     //Cache
     public final HashMap<String, String> overriden = new HashMap<>();
     @Getter List<String> disabledWorlds, blockList;
+    @Getter volatile NewcomerLanding newcomerLanding;
+    @Getter private final LandingGroups groups = new LandingGroups();
     int maxAttempts, delayTime;
     boolean cancelOnMove, cancelOnDamage;
     public final HashMap<String, WORLD_TYPE> world_type = new HashMap<>();
@@ -36,6 +40,9 @@ public class RTP {
 
     public void load() {
         FileOther.FILETYPE config = FileOther.FILETYPE.CONFIG;
+        groups.clear();
+        entry.configure(config.getConfig());
+        newcomerLanding = NewcomerLanding.load(config.getConfig(), getPl().getLogger());
         disabledWorlds = config.getStringList("DisabledWorlds");
         maxAttempts = config.getInt("Settings.MaxAttempts");
         delayTime = config.getInt("Settings.Delay.Time");
@@ -74,8 +81,11 @@ public class RTP {
     public void start(WorldPlayer pWorld) {
         RTP_SettingUpEvent setup = new RTP_SettingUpEvent(pWorld.getPlayer());
         Bukkit.getPluginManager().callEvent(setup);
-        if (setup.isCancelled())
+        if (setup.isCancelled()) {
+            if (pWorld.getPlayerInfo() instanceof SurvivalEntry.EntryRequest entry)
+                entry.failed(pWorld.getPlayer());
             return;
+        }
         rtp(pWorld.getSendi(), pWorld, pWorld.getRtp_type());
     }
 
@@ -91,6 +101,11 @@ public class RTP {
         } else {
             if (!teleport.beforeTeleportInstant(sendi, p))
                 rtpPlayer.randomlyTeleport(sendi);
+            else {
+                getPl().getPInfo().getRtping().remove(p);
+                if (pWorld.getPlayerInfo() instanceof SurvivalEntry.EntryRequest entry)
+                    entry.failed(p);
+            }
         }
     }
 

@@ -18,7 +18,7 @@ Settings:
     ## Respect FactionsUUID areas (https://www.spigotmc.org/resources/factionsuuid.1035/)
     FactionsUUID: false
     ## Respect Lands areas (https://www.spigotmc.org/resources/lands.53313/)
-    Lands: false
+    Lands: true
     ## Respect Residence areas (https://www.spigotmc.org/resources/residence.11480/)
     Residence: false
     ## Respect KingdomsX areas (https://www.spigotmc.org/resources/kingdomsx.77670/)
@@ -174,3 +174,78 @@ PermissionGroup: #Player requires "betterrtp.group.<group_name>" to trigger thes
             MinRadius: 10000
             Price: 15
             Cooldown: 1500
+
+# 仅控制台可使用 rtp enter <玩家> world。主城填世界键，生存世界填 Bukkit 名称。
+SurvivalEntry:
+  Enabled: true
+  CityKey: 'worlds:main_city'
+  World: world
+
+# 新人随机传送落点筛选，按被传送玩家的累计游戏时间分档。
+NewcomerLanding:
+  # 关闭后所有人使用原有落点规则。
+  Enabled: true
+  # 最终目标世界名，区分大小写。
+  Worlds: [world]
+  # 未满此游戏秒数为新人。领主和被传送玩家共用同一门槛。
+  LimitSeconds: 72000
+  # 新人距老领主或未知领主认领区块至少多少格，0 只检查领地内部。最大 512。
+  OwnerBufferBlocks: 128
+  # 新人执行 /rtp 或由菜单代传时自动优先结伴，无同伴时直接正常选点。
+  GroupsEnabled: true
+  # 普通主世界新人首次独立随机选点时，取两个坐标中较远的一个，只加载一个区块。
+  PreferDistant: true
+  # 两档共同排除大面积悬空混凝土和羊毛画板。
+  AvoidMapArt: true
+  # 人工禁区含边界，例如 [{world: world, minX: -100, maxX: 100, minZ: -10, maxZ: 40}]
+  AvoidAreas: []
+  # 名单升级记录。自动追加一次后，可按需调整下方列表。
+  ExcludedBiomesVersion: 3
+  # 新人额外排除以下完整群系 ID。
+  ExcludedBiomes:
+    - minecraft:deep_frozen_ocean
+    - minecraft:frozen_ocean
+    - minecraft:frozen_peaks
+    - minecraft:frozen_river
+    - minecraft:ice_spikes
+    - minecraft:jagged_peaks
+    - minecraft:snowy_beach
+    - minecraft:snowy_plains
+    - minecraft:snowy_slopes
+    - minecraft:snowy_taiga
+    - terralith:alpha_islands_winter
+    - terralith:alpine_grove
+    - terralith:frozen_cliffs
+    - terralith:glacial_chasm
+    - terralith:ice_marsh
+    - terralith:siberian_grove
+    - terralith:siberian_taiga
+    - terralith:skylands_winter
+    - terralith:snowy_badlands
+    - terralith:snowy_cherry_grove
+    - terralith:snowy_maple_forest
+    - terralith:snowy_shield
+    - terralith:wintry_forest
+    - terralith:wintry_lowlands
+    - minecraft:badlands
+    - minecraft:eroded_badlands
+    - minecraft:wooded_badlands
+    - terralith:white_mesa
+    - terralith:savanna_badlands
+    - minecraft:grove
+    - terralith:emerald_peaks
+    - terralith:scarlet_mountains
+    - terralith:cold_shrubland
+    - terralith:rocky_shrubland
+    - terralith:gravel_desert
+    - terralith:red_oasis
+    - terralith:bryce_canyon
+    - terralith:painted_mountains
+    - minecraft:desert
+    - terralith:ancient_sands
+    - terralith:desert_canyon
+    - terralith:desert_oasis
+    - terralith:desert_spires
+    - terralith:lush_desert
+    - terralith:sandstone_valley
+    - terralith:warped_mesa

@@ -5,6 +5,7 @@ import me.SuperRonanCraft.BetterRTP.player.commands.types.*;
 public enum RTPCommandType {
     BIOME(new CmdBiome()),
     EDIT(new CmdEdit()),
+    ENTER(new CmdEnter()),
     HELP(new CmdHelp()),
     INFO(new CmdInfo()),
     LOCATION(new CmdLocation()),

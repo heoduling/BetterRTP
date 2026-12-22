@@ -53,6 +53,12 @@ public class Metrics {
 
     // The plugin
     private final JavaPlugin plugin;
+    private Timer timer;
+
+    public void close() {
+        if (timer != null)
+            timer.cancel();
+    }
 
     /**
      * Class constructor.
@@ -118,7 +124,7 @@ public class Metrics {
      * Starts the Scheduler which submits our data every 30 minutes.
      */
     private void startSubmitting() {
-        final Timer timer = new Timer(true); // We use a timer cause the Bukkit scheduler is affected by server lags
+        timer = new Timer(true); // We use a timer cause the Bukkit scheduler is affected by server lags
         timer.scheduleAtFixedRate(new TimerTask() {
             @Override
             public void run() {

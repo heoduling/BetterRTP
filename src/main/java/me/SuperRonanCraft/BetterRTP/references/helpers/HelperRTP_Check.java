@@ -26,7 +26,9 @@ public class HelperRTP_Check {
         if (getPl().getRTP().getDisabledWorlds().contains(pWorld.getWorld().getName())) {
             return RTP_ERROR_REQUEST_REASON.WORLD_DISABLED;
         }
-        if (rtpInfo.isCheckCooldown() && isCoolingDown(player, pWorld)) { //Is Cooling down
+        boolean check = rtpInfo.isCheckCooldown();
+        if (check ? isCoolingDown(player, pWorld)
+                : rtpInfo.isApplyCooldown() && applyCooldown(player) && !cooldownReady(player)) {
             return RTP_ERROR_REQUEST_REASON.COOLDOWN;
         }
         if (rtpInfo.isTakeMoney() && !getPl().getEco().hasBalance(pWorld))
@@ -37,7 +39,8 @@ public class HelperRTP_Check {
     }
 
     private static boolean isRTPing(Player player) {
-        return getPl().getPInfo().getRtping().getOrDefault(player, false);
+        return getPl().getPInfo().getRtping().getOrDefault(player, false)
+                || getPl().getRTP().getTeleport().isPending(player.getUniqueId());
     }
 
     public static boolean isCoolingDown(Player player, WorldPlayer pWorld) {
@@ -50,9 +53,13 @@ public class HelperRTP_Check {
         return getPl().getCooldowns().locked(player);
     }
 
+    public static boolean cooldownReady(Player player) {
+        return getPl().getCooldowns().loadedPlayer(player);
+    }
+
     public static long getCooldown(Player player, WorldPlayer pWorld) {
         CooldownHandler cooldownHandler = getPl().getCooldowns();
-        if (!cooldownHandler.isLoaded() || !cooldownHandler.loadedPlayer(player)) { //Cooldowns have yet to download
+        if (!cooldownReady(player)) {
             return 1L;
         }
         //Cooldown Data

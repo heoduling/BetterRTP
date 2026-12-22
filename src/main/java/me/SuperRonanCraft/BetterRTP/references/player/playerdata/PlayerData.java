@@ -12,7 +12,10 @@ import me.SuperRonanCraft.BetterRTP.references.rtpinfo.CooldownData;
 
 public class PlayerData {
 
-    public boolean loading; //Is this players data loading?
+    // Only CooldownHandler changes these fields. Publish ready last for request threads.
+    public boolean loading;
+    public volatile boolean cooldownReady;
+    public Runnable afterCooldownLoad;
     public final Player player;
     //Menus
     @Getter final PlayerData_Menus menu = new PlayerData_Menus();
@@ -24,7 +27,7 @@ public class PlayerData {
     @Getter @Setter long globalCooldown;
     @Getter @Setter long invincibleEndTime;
 
-    PlayerData(Player player) {
+    public PlayerData(Player player) {
         this.player = player;
     }
 

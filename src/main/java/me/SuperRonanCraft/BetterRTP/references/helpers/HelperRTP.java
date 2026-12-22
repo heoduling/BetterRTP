@@ -18,6 +18,7 @@ import me.SuperRonanCraft.BetterRTP.player.commands.types.CmdLocation;
 import me.SuperRonanCraft.BetterRTP.player.rtp.RTP;
 import me.SuperRonanCraft.BetterRTP.player.rtp.RTPSetupInformation;
 import me.SuperRonanCraft.BetterRTP.player.rtp.RTP_ERROR_REQUEST_REASON;
+import me.SuperRonanCraft.BetterRTP.player.rtp.SurvivalEntry;
 import me.SuperRonanCraft.BetterRTP.player.rtp.RTP_PlayerInfo;
 import me.SuperRonanCraft.BetterRTP.player.rtp.RTP_TYPE;
 import me.SuperRonanCraft.BetterRTP.references.PermissionCheck;
@@ -101,13 +102,17 @@ public class HelperRTP {
         RTP_ERROR_REQUEST_REASON cantReason = HelperRTP_Check.canRTP(player, sendi, pWorld, setup_info.getPlayerInfo());
         if (cantReason != null) {
             String msg = cantReason.getMsg().get(player, null);
-            if (cantReason == RTP_ERROR_REQUEST_REASON.COOLDOWN) {
+            if (cantReason == RTP_ERROR_REQUEST_REASON.COOLDOWN && !HelperRTP_Check.cooldownReady(player)) {
+                msg = "&e传送冷却数据暂不可用，请稍后重试。";
+            } else if (cantReason == RTP_ERROR_REQUEST_REASON.COOLDOWN) {
                 msg = msg.replace(Placeholders.COOLDOWN.name, HelperDate.total(HelperRTP_Check.getCooldown(player, pWorld)));
                 msg = msg.replace(Placeholders.TIME.name, HelperDate.total(HelperRTP_Check.getCooldown(player, pWorld)));
             }
             Message_RTP.sms(player, msg, pWorld);
             if (sendi != player)
                 Message_RTP.sms(sendi, msg, pWorld);
+            if (setup_info.getPlayerInfo() instanceof SurvivalEntry.EntryRequest entry)
+                entry.rejected(player, cantReason);
             return;
         }
 

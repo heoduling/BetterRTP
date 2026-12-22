@@ -16,6 +16,14 @@ public class PlayerDataManager {
         return playerData.computeIfAbsent(p.getUniqueId(), id -> new PlayerData(p));
     }
 
+    // A placeholder query may have populated the UUID with an earlier player object.
+    public PlayerData session(Player player) {
+        return playerData.compute(player.getUniqueId(), (id, old) -> {
+            if (!player.isOnline()) return old;
+            return old != null && old.player == player ? old : new PlayerData(player);
+        });
+    }
+
     @Nullable
     public PlayerData getData(UUID id) {
         return playerData.get(id);

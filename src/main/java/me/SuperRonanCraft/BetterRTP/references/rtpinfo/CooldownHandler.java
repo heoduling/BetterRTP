@@ -1,11 +1,13 @@
 package me.SuperRonanCraft.BetterRTP.references.rtpinfo;
 
 import java.util.ArrayList;
+import java.util.HashMap;
+import me.SuperRonanCraft.BetterRTP.references.database.CooldownStore;
+import me.SuperRonanCraft.BetterRTP.references.database.CooldownStore.Change;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
+import java.sql.SQLException;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 
 import javax.annotation.Nullable;
 
@@ -26,17 +28,45 @@ import me.SuperRonanCraft.BetterRTP.versions.AsyncHandler;
 
 public class CooldownHandler {
 
-    @Getter boolean enabled, loaded, cooldownByWorld;
+    @Getter volatile boolean enabled, loaded, cooldownByWorld;
     @Getter private int defaultCooldownTime; //Global Cooldown timer
     private int lockedAfter; //Rtp's before being locked
-    private final Set<UUID> downloading = ConcurrentHashMap.newKeySet();
-    //private final DatabaseCooldownsGlobal globalCooldown = new DatabaseCooldownsGlobal();
+    private volatile int generation;
+    private static final int MAX_RETRIES = 5;
+    private long nextWarning;
+    private int suppressed;
+    private final CooldownStore store = new CooldownStore();
+    private final Map<UUID, List<Overlay>> loading = new HashMap<>();
+
+    // A login can read the SQLite file before an older session has finished committing.
+    private static final class Overlay {
+        final Map<String, Change> worlds = new HashMap<>();
+        Change latest;
+        void include(Change change) {
+            latest = change;
+            if (change.world() != null) worlds.put(change.world(), change);
+        }
+    }
+
+    public boolean openStorage() {
+        BetterRTP plugin = BetterRTP.getInstance();
+        return store.open(plugin.getDataFolder().toPath().resolve("data"), DatabaseHandler.getCooldowns(), plugin.getLogger());
+    }
+
+    public boolean isSaveIdle() {
+        return store.idle();
+    }
+
+    public void close() {
+        generation++;
+        loaded = false;
+        store.close();
+    }
 
     public void load() {
         //configfile = new File(BetterRTP.getInstance().getDataFolder(), "data/cooldowns.yml");
         FileOther.FILETYPE config = FileOther.FILETYPE.CONFIG;
         enabled = config.getBoolean("Settings.Cooldown.Enabled");
-        downloading.clear();
         loaded = false;
         if (enabled) {
             defaultCooldownTime = config.getInt("Settings.Cooldown.Time");
@@ -44,48 +74,71 @@ public class CooldownHandler {
             lockedAfter = config.getInt("Settings.Cooldown.LockAfter");
             cooldownByWorld = config.getBoolean("Settings.Cooldown.PerWorld");
         }
-        queueDownload();
+        queueDownload(++generation);
     }
 
-    private void queueDownload() {
+    private void queueDownload(int epoch) {
         AsyncHandler.asyncLater(() -> {
-            if (cooldownByWorld && !DatabaseHandler.getCooldowns().isLoaded()) {
-               queueDownload();
-               return;
+            if (epoch != generation) return;
+            if (!storageReady()) {
+                queueDownload(epoch);
+                return;
             }
-            if (!DatabaseHandler.getPlayers().isLoaded()) {
-               queueDownload();
-               return;
-            }
-            //OldCooldownConverter.loadOldCooldowns();
-            //Load any online players cooldowns (mostly after a reload)
-            for (Player p : Bukkit.getOnlinePlayers())
-                loadPlayer(p);
             loaded = true;
+            if (enabled) for (Player p : Bukkit.getOnlinePlayers()) {
+                if (epoch != generation) return;
+                begin(p, null, false);
+            }
         }, 10L);
     }
 
-    public void add(Player player, World world) {
-        if (!enabled) return;
-        PlayerData playerData = getData(player);
-        if (cooldownByWorld) {
-            Map<World, CooldownData> cooldowns = playerData.getCooldowns();
-            CooldownData data = cooldowns.getOrDefault(world, new CooldownData(player.getUniqueId(), 0L));
-            playerData.setRtpCount(playerData.getRtpCount() + 1);
-            data.setTime(System.currentTimeMillis());
-            playerData.setGlobalCooldown(data.getTime());
-            cooldowns.put(world, data);
-            savePlayer(player, world, data, false);
-        } else
-            add(player);
+    private boolean storageReady() {
+        return store.ready() && DatabaseHandler.getPlayers().isLoaded()
+                && (!cooldownByWorld || DatabaseHandler.getCooldowns().isLoaded());
     }
 
-    private void add(Player player) {
-        if (!enabled) return;
+    public void add(Player player, World world) {
+        prepareAdd(player, world).run();
+    }
+
+    // Capture the session before dispatch; quit may remove it before completion.
+    public Runnable prepareAdd(Player player, World world) {
+        if (!enabled) return () -> {};
         PlayerData playerData = getData(player);
-        playerData.setRtpCount(playerData.getRtpCount() + 1);
-        playerData.setGlobalCooldown(System.currentTimeMillis());
-        savePlayer(player, null, null, false);
+        UUID id = player.getUniqueId();
+        boolean perWorld = cooldownByWorld;
+        String name = perWorld && DatabaseCooldowns.allowsWorld(world.getName()) ? world.getName() : null;
+        return () -> {
+            boolean schedule;
+            synchronized (this) {
+                long time = System.currentTimeMillis();
+                PlayerData current = BetterRTP.getInstance().getPlayerDataManager().getData(id);
+                PlayerData base = current != null && current.cooldownReady ? current : playerData;
+                Change trip = new Change(UUID.randomUUID(), id, base.getRtpCount() + 1, time,
+                        name, name == null ? null : time);
+                schedule = accept(trip);
+                apply(trip, playerData, perWorld ? world : null);
+                if (current != null && current != playerData) apply(trip, current, perWorld ? world : null);
+            }
+            if (schedule) dispatch();
+        };
+    }
+
+    private static void apply(Change trip, PlayerData data, World world) {
+        data.setRtpCount(trip.count());
+        data.setGlobalCooldown(trip.time());
+        if (world != null) data.getCooldowns().put(world, new CooldownData(trip.id(), trip.time()));
+    }
+
+    private boolean accept(Change change) {
+        boolean schedule = store.enqueue(change);
+        var reads = loading.get(change.id());
+        if (reads != null) for (Overlay read : reads) read.include(change);
+        return schedule;
+    }
+
+    private void dispatch() {
+        AsyncHandler.async(store::drain);
     }
 
     @Nullable
@@ -115,62 +168,138 @@ public class CooldownHandler {
 
     public void removeCooldown(Player player, World world) {
         if (!enabled) return;
-        PlayerData playerData = getData(player);
-        CooldownData cooldownData = playerData.getCooldowns().getOrDefault(world, null);
-        if (cooldownData != null) {
-            if (lockedAfter > 0) {
-                //uses.put(id, uses.getOrDefault(id, 1) - 1);
-                if (playerData.getRtpCount() <= 0) { //Remove from file as well
-                    savePlayer(player, world, cooldownData, true);
-                    getData(player).getCooldowns().remove(world);
-                } else { //Keep the player cached
-                    savePlayer(player, world, cooldownData, false);
-                }
-            } else { //Remove completely
-                getData(player).getCooldowns().remove(world);
-                savePlayer(player, world, cooldownData, true);
-            }
-        } else if (!cooldownByWorld) {
-            getData(player).setGlobalCooldown(0);
-            savePlayer(player, null, null, true);
+        boolean schedule;
+        synchronized (this) {
+            PlayerData data = getData(player);
+            CooldownData old = data.getCooldowns().get(world);
+            if (old == null && cooldownByWorld) return;
+            boolean remove = lockedAfter <= 0 || data.getRtpCount() <= 0;
+            if (old == null) data.setGlobalCooldown(0);
+            else if (remove) data.getCooldowns().remove(world);
+            String name = old != null && DatabaseCooldowns.allowsWorld(world.getName()) ? world.getName() : null;
+            schedule = accept(new Change(UUID.randomUUID(), player.getUniqueId(), data.getRtpCount(),
+                    data.getGlobalCooldown(), name, name != null && !remove ? old.getTime() : null));
         }
+        if (schedule) dispatch();
     }
 
-    private void savePlayer(Player player, @Nullable World world, @Nullable CooldownData data, boolean remove) {
-        PlayerData playerData = getData(player);
-        AsyncHandler.async(() -> {
-                if (world != null && data != null && getDatabaseWorlds() != null) { //Per World enabled?
-                    if (!remove)
-                        getDatabaseWorlds().setCooldown(world, data);
-                    else
-                        getDatabaseWorlds().removePlayer(data.getUuid(), world);
-                }
-                DatabaseHandler.getPlayers().setData(playerData);
-            });
+    public void savePlayer(PlayerData data) {
+        boolean schedule;
+        synchronized (this) {
+            schedule = accept(new Change(UUID.randomUUID(), data.player.getUniqueId(), data.getRtpCount(),
+                    data.getGlobalCooldown(), null, null));
+        }
+        if (schedule) dispatch();
     }
 
+    public void requestLoad(Player player, @Nullable Runnable onReady) {
+        begin(player, onReady, true);
+    }
+
+    // Compatibility entry for existing asynchronous callers.
     public void loadPlayer(Player player) {
-        if (!isEnabled()) return;
-        UUID playerId = player.getUniqueId();
-        downloading.add(playerId);
-        try {
-            PlayerData playerData = getData(player);
-            if (getDatabaseWorlds() != null) //Per World enabled?
-                for (World world : Bukkit.getWorlds()) {
-                    //Cooldowns
-                    CooldownData cooldown = getDatabaseWorlds().getCooldown(playerId, world);
-                    if (cooldown != null)
-                        playerData.getCooldowns().put(world, cooldown);
+        begin(player, null, false);
+    }
+
+    private void begin(Player player, Runnable onReady, boolean schedule) {
+        PlayerData target = null;
+        synchronized (this) {
+            if (enabled) {
+                PlayerData data = BetterRTP.getInstance().getPlayerDataManager().session(player);
+                if (data == null || data.player != player || !player.isOnline()) return;
+                if (!data.cooldownReady) {
+                    if (onReady != null) data.afterCooldownLoad = onReady;
+                    // The startup sweep picks up joins before database initialization.
+                    if (data.loading || !storageReady()) return;
+                    data.loading = true;
+                    target = data;
                 }
-            //Player Data
-            DatabaseHandler.getPlayers().setupData(playerData);
-        } finally {
-            downloading.remove(playerId);
+            }
         }
+        if (target == null) {
+            if (onReady != null) onReady.run();
+            return;
+        }
+        PlayerData session = target;
+        if (schedule) AsyncHandler.async(() -> readPlayer(session, 0));
+        else readPlayer(session, 0);
+    }
+
+    private boolean current(PlayerData data) {
+        return enabled && store.ready() && data.player.isOnline()
+                && BetterRTP.getInstance().getPlayerDataManager().getData(data.player.getUniqueId()) == data;
+    }
+
+    private void readPlayer(PlayerData target, int attempt) {
+        UUID id = target.player.getUniqueId();
+        Overlay read = new Overlay();
+        synchronized (this) {
+            if (!current(target)) return;
+            store.snapshot(id).forEach(read::include);
+            loading.computeIfAbsent(id, ignored -> new ArrayList<>()).add(read);
+        }
+        Runnable onReady;
+        try {
+            PlayerData disk = new PlayerData(target.player);
+            List<World> worlds = cooldownByWorld ? Bukkit.getWorlds() : List.of();
+            for (World world : worlds) {
+                CooldownData cooldown = DatabaseHandler.getCooldowns().readCooldown(id, world);
+                if (cooldown != null) disk.getCooldowns().put(world, cooldown);
+            }
+            DatabaseHandler.getPlayers().readData(disk);
+            synchronized (this) {
+                if (!current(target)) return;
+                target.setRtpCount(read.latest == null ? disk.getRtpCount() : read.latest.count());
+                target.setGlobalCooldown(read.latest == null ? disk.getGlobalCooldown() : read.latest.time());
+                target.getCooldowns().putAll(disk.getCooldowns());
+                for (World world : worlds) {
+                    Change override = read.worlds.get(world.getName());
+                    if (override == null) continue;
+                    if (override.date() == null) target.getCooldowns().remove(world);
+                    else target.getCooldowns().put(world, new CooldownData(id, override.date()));
+                }
+                onReady = target.afterCooldownLoad;
+                target.afterCooldownLoad = null;
+                target.loading = false;
+                target.cooldownReady = true;
+            }
+        } catch (SQLException | RuntimeException failure) {
+            if (current(target)) retry(target, attempt, failure);
+            return;
+        } finally {
+            synchronized (this) {
+                List<Overlay> active = loading.get(id);
+                active.remove(read);
+                if (active.isEmpty()) loading.remove(id);
+            }
+        }
+        if (onReady != null && current(target)) onReady.run();
+    }
+
+    private void retry(PlayerData target, int attempt, Exception failure) {
+        boolean exhausted = attempt >= MAX_RETRIES;
+        String message = null;
+        synchronized (this) {
+            if (exhausted) {
+                target.loading = false;
+                target.afterCooldownLoad = null;
+            }
+            long now = System.currentTimeMillis();
+            if (now >= nextWarning) {
+                nextWarning = now + 10000;
+                message = "Cooldown login read failed for " + target.player.getUniqueId()
+                        + (exhausted ? "; retries exhausted, rejoin after recovery" : "; retrying asynchronously")
+                        + "; suppressed=" + suppressed + "; " + failure;
+                suppressed = 0;
+            } else suppressed++;
+        }
+        if (message != null) BetterRTP.getInstance().getLogger().warning(message);
+        if (!exhausted) AsyncHandler.asyncLater(() -> readPlayer(target, attempt + 1), 20L << attempt);
     }
 
     public boolean loadedPlayer(Player player) {
-        return !downloading.contains(player.getUniqueId());
+        PlayerData data = BetterRTP.getInstance().getPlayerDataManager().getData(player.getUniqueId());
+        return store.ready() && data != null && data.player == player && data.cooldownReady;
     }
 
     @Nullable

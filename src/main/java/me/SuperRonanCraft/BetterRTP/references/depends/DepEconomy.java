@@ -17,44 +17,64 @@ public class DepEconomy {
     private int hunger = 0;
     private boolean checked = false;
 
-    public boolean charge(CommandSender sendi, WorldPlayer pWorld) {
+    // Reserve Vault funds immediately before dispatch. Food is only consumed on arrival.
+    public record Payment(int food, Runnable refund) {
+        public void consumeFood(Player player) {
+            if (food > 0) player.setFoodLevel(Math.max(0, player.getFoodLevel() - food));
+        }
+    }
+
+    public Payment reserve(CommandSender sendi, WorldPlayer pWorld, java.util.UUID request) {
         check(false);
         Player player = pWorld.getPlayer();
-        //Hunger Stuff
-        boolean took_food = false;
-        if (hunger != 0
-                && pWorld.getPlayerInfo().isTakeHunger()
-                && !PermissionNode.BYPASS_HUNGER.check(player)
-                && (player.getGameMode() == GameMode.SURVIVAL || player.getGameMode() == GameMode.ADVENTURE)) {
-            boolean has_hunger = player.getFoodLevel() >= hunger;
-            if (!has_hunger) {
-                MessagesCore.FAILED_HUNGER.send(sendi);
-                return false;
-            } else {
-                player.setFoodLevel(player.getFoodLevel() - hunger);
-                took_food = true;
-            }
+        int food = hunger;
+        if (food <= 0 || !pWorld.getPlayerInfo().isTakeHunger()
+                || PermissionNode.BYPASS_HUNGER.check(player)
+                || (player.getGameMode() != GameMode.SURVIVAL && player.getGameMode() != GameMode.ADVENTURE))
+            food = 0;
+        if (food > 0 && player.getFoodLevel() < food) {
+            MessagesCore.FAILED_HUNGER.send(sendi);
+            return null;
         }
-        //Economy Stuff
-        if (e != null
-                && pWorld.getPrice() != 0
-                && pWorld.getPlayerInfo().isTakeMoney()
-                && !PermissionNode.BYPASS_ECONOMY.check(player)) {
+        Economy provider = e;
+        int price = pWorld.getPrice();
+        if (provider == null || price == 0 || !pWorld.getPlayerInfo().isTakeMoney()
+                || PermissionNode.BYPASS_ECONOMY.check(player))
+            return new Payment(food, null);
+
+        String reference = " request=" + request + " player=" + player.getUniqueId();
+        var logger = BetterRTP.getInstance().getLogger();
+        EconomyResponse result;
+        try {
+            result = provider.withdrawPlayer(player, price);
+        } catch (RuntimeException error) {
+            logger.log(java.util.logging.Level.SEVERE, "RTP withdrawal outcome unknown; reconcile amount=" + price + reference, error);
+            MessagesCore.FAILED_PRICE.send(sendi, price);
+            return null;
+        }
+        if (result == null || !result.transactionSuccess()) {
+            if (result == null) logger.severe("Missing RTP withdrawal result; reconcile amount=" + price + reference);
+            MessagesCore.FAILED_PRICE.send(sendi, price);
+            return null;
+        }
+        // A few Vault implementations leave amount unset even on a successful debit.
+        double amount = result.amount > 0 && Double.isFinite(result.amount) ? result.amount : price;
+        return new Payment(food, () -> {
+            String failure = "RTP refund failed; reconcile amount=" + amount + reference;
             try {
-                EconomyResponse r = e.withdrawPlayer(player, pWorld.getPrice());
-                boolean passed_economy = r.transactionSuccess();
-                if (!passed_economy) {
-                    MessagesCore.FAILED_PRICE.send(sendi, pWorld.getPrice());
-                    if (took_food)
-                        player.setFoodLevel(player.getFoodLevel() + hunger);
-                } //else
-                    //pWorld.eco_money_taken = true;
-                return passed_economy;
-            } catch (Exception e) {
-                e.printStackTrace();
+                EconomyResponse refund = provider.depositPlayer(player, amount);
+                if (refund == null || !refund.transactionSuccess())
+                    logger.severe(failure + " reason=" + (refund == null ? "missing response" : refund.errorMessage));
+            } catch (RuntimeException error) {
+                logger.log(java.util.logging.Level.SEVERE, failure, error);
             }
-        }
-        //Default value
+        });
+    }
+
+    public boolean charge(CommandSender sendi, WorldPlayer pWorld) {
+        Payment payment = reserve(sendi, pWorld, java.util.UUID.randomUUID());
+        if (payment == null) return false;
+        payment.consumeFood(pWorld.getPlayer());
         return true;
     }
 
@@ -86,11 +106,6 @@ public class DepEconomy {
         return true;
     }
 
-    /*public void unCharge(Player p, WorldPlayer pWorld) {
-        if (e != null && pWorld.getPrice() != 0 && pWorld.eco_money_taken)
-            e.depositPlayer(p, pWorld.getPrice());
-    }*/
-
     public void load() {
         check(true);
     }
@@ -105,6 +120,7 @@ public class DepEconomy {
     }
 
     private void registerEconomy() {
+        e = null;
         try {
             if (BetterRTP.getInstance().getFiles().getType(FileOther.FILETYPE.ECO).getBoolean("Economy.Enabled"))
                 if (BetterRTP.getInstance().getServer().getPluginManager().isPluginEnabled("Vault")) {

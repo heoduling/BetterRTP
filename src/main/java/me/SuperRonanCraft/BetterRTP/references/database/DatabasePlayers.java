@@ -42,43 +42,30 @@ public class DatabasePlayers extends SQLite {
     }
 
     public void setupData(PlayerData data) {
-        Connection conn = null;
-        PreparedStatement ps = null;
-        ResultSet rs = null;
         try {
-            conn = getSQLConnection();
-            ps = conn.prepareStatement("SELECT * FROM " + tables.get(0) + " WHERE " + COLUMNS.UUID.name + " = ?");
-            ps.setString(1, data.player.getUniqueId().toString());
-
-            rs = ps.executeQuery();
-            if (rs.next()) {
-                long count = rs.getLong(COLUMNS.COUNT.name);
-                long time = rs.getLong(COLUMNS.LAST_COOLDOWN_DATE.name);
-                data.setRtpCount(Math.toIntExact(count));
-                data.setGlobalCooldown(time);
-            }
+            readData(data);
         } catch (SQLException ex) {
             BetterRTP.getInstance().getLogger().log(Level.SEVERE, Errors.sqlConnectionExecute(), ex);
-        } finally {
-            close(ps, rs, conn);
         }
     }
 
-    //Set a player Cooldown
+    public void readData(PlayerData data) throws SQLException {
+        try (Connection conn = getSQLConnection()) {
+            if (conn == null) throw new SQLException("Cannot open the BetterRTP SQLite database");
+            try (PreparedStatement ps = conn.prepareStatement("SELECT count,last_rtp_date FROM Players WHERE uuid = ?")) {
+                ps.setString(1, data.player.getUniqueId().toString());
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (rs.next()) {
+                        data.setRtpCount(Math.toIntExact(rs.getLong(1)));
+                        data.setGlobalCooldown(rs.getLong(2));
+                    }
+                }
+            }
+        }
+    }
+
+    // Explicit resets must be ordered with pending successful trips.
     public void setData(PlayerData data) {
-        String pre = "INSERT OR REPLACE INTO ";
-        String sql = pre + tables.get(0) + " ("
-                + COLUMNS.UUID.name + ", "
-                + COLUMNS.COUNT.name + ", "
-                + COLUMNS.LAST_COOLDOWN_DATE.name + " "
-                //+ COLUMNS.USES.name + " "
-                + ") VALUES(?, ?, ?)";
-        List<Object> params = new ArrayList<Object>() {{
-                add(data.player.getUniqueId().toString());
-                add(data.getRtpCount());
-                add(data.getGlobalCooldown());
-                //add(data.getUses());
-        }};
-        sqlUpdate(sql, params);
+        BetterRTP.getInstance().getCooldowns().savePlayer(data);
     }
 }

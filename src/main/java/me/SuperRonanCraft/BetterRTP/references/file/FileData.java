@@ -80,7 +80,6 @@ public interface FileData {
         getConfig().set(path, value);
     }
 
-    //PROCCESSING
     default void load() {
         YamlConfiguration config = getConfig();
         File file = getFile();
@@ -93,19 +92,19 @@ public interface FileData {
                 e.printStackTrace();
             }
         } else {
-            try {
+            try (InputStream in = plugin().getResource(fileName().replace(File.separator, "/"))) {
                 config.load(file);
-                final InputStream in = plugin().getResource(fileName().replace(File.separator, "/"));
                 if (in != null && in.available() > 0) {
-                    config.setDefaults(YamlConfiguration.loadConfiguration(new InputStreamReader(in)));
+                    YamlConfiguration defaults = YamlConfiguration.loadConfiguration(
+                            new InputStreamReader(in, java.nio.charset.StandardCharsets.UTF_8));
+                    config.setDefaults(defaults);
                     config.options().copyDefaults(true);
-                    in.close();
                 } else {
                     System.out.println("Input file was nulled " + fileName());
                 }
                 config.save(file);
             } catch (Exception e) {
-                e.printStackTrace();
+                plugin().getLogger().log(java.util.logging.Level.SEVERE, "Could not load or save " + fileName(), e);
             }
         }
     }

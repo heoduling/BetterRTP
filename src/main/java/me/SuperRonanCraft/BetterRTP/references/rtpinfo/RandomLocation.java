@@ -25,6 +25,18 @@ public class RandomLocation {
         return loc;
     }
 
+    public static Location generateDistantSquare(RTPWorld world) {
+        Location first = generateSquare(world);
+        if (first == null) return null;
+        Location second = generateSquare(world);
+        return second != null && squareRadius(second, world) > squareRadius(first, world) ? second : first;
+    }
+
+    private static long squareRadius(Location point, RTPWorld world) {
+        return Math.max(Math.abs((long) point.getBlockX() - world.getCenterX()),
+                Math.abs((long) point.getBlockZ() - world.getCenterZ()));
+    }
+
     private static Location generateSquare(RTPWorld rtpWorld) {
         //Generate a random X and Z based off the quadrant selected
         int min = rtpWorld.getMinRadius();
@@ -90,6 +102,12 @@ public class RandomLocation {
 
     public static Location getSafeLocation(WORLD_TYPE type, World world, ChunkSnapshot snapshot,
                                            Location loc, int minY, int maxY, List<String> biomes) {
+        return getSafeLocation(type, world, snapshot, loc, minY, maxY, biomes, null);
+    }
+
+    public static Location getSafeLocation(WORLD_TYPE type, World world, ChunkSnapshot snapshot,
+                                           Location loc, int minY, int maxY, List<String> biomes,
+                                           LandingTerrain terrain) {
         // A generated chunk can contain ocean, leaves, or an unusable heightmap column.
         // Try a small deterministic set of columns before asking the coordinator to load
         // another chunk. This keeps chunk I/O bounded while avoiding false failures.
@@ -118,10 +136,10 @@ public class RandomLocation {
                             minY, maxY, world, biome, biomes);
                     break;
             }
-            if (result != null)
+            if (result != null && (terrain == null || terrain.accept(result)))
                 return result;
         }
-        return null;
+        return terrain == null ? null : terrain.secondChoice();
     }
 
     private static Location getLocAtNormal(ChunkSnapshot snapshot, int localX, int localZ,
@@ -290,7 +308,7 @@ public class RandomLocation {
         return badBiome(biomeCurrent, biomes);
     }
 
-    private static boolean badBiome(String biomeCurrent, List<String> biomes) {
+    public static boolean badBiome(String biomeCurrent, List<String> biomes) {
         if (biomeCurrent == null || biomes == null || biomes.isEmpty())
             return false;
 

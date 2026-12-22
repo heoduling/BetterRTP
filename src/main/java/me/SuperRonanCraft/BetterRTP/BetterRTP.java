@@ -1,6 +1,9 @@
 package me.SuperRonanCraft.BetterRTP;
 
 import lombok.Getter;
+import me.SuperRonanCraft.BetterRTP.references.rtpinfo.OwnerTime;
+import me.SuperRonanCraft.BetterRTP.references.depends.regionPlugins.LandsBuffer;
+import me.SuperRonanCraft.BetterRTP.references.depends.regionPlugins.REGIONPLUGINS;
 import me.SuperRonanCraft.BetterRTP.player.PlayerInfo;
 import me.SuperRonanCraft.BetterRTP.player.commands.Commands;
 import me.SuperRonanCraft.BetterRTP.player.events.EventListener;
@@ -25,6 +28,10 @@ import me.SuperRonanCraft.BetterRTP.versions.AsyncHandler;
 import org.bukkit.Bukkit;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
+import org.bukkit.command.PluginCommand;
+import org.bukkit.help.GenericCommandHelpTopic;
+import org.bukkit.command.FormattedCommandAlias;
+import org.bukkit.help.HelpTopic;
 import org.bukkit.plugin.java.JavaPlugin;
 import java.util.List;
 
@@ -47,25 +54,73 @@ public class BetterRTP extends JavaPlugin {
     @Getter private boolean PlaceholderAPI;
     @Getter private final RTPLogger rtpLogger = new RTPLogger();
 
+    @Getter private OwnerTime ownerTime;
+    @Getter private volatile LandsBuffer landsBuffer;
+    private Metrics metrics;
+    private Runnable removeExpansion;
+
     @Override
     public void onEnable() {
         instance = this;
         AsyncHandler.initialize();
+        ownerTime = new OwnerTime(this);
         registerDependencies();
-        loadAll();
+        if (!loadAll(false)) {
+            getServer().getPluginManager().disablePlugin(this);
+            return;
+        }
         new Updater(this);
-        new Metrics(this);
+        metrics = new Metrics(this);
+        registerCommandHelp();
         listener.registerEvents(this);
         queue.registerEvents(this);
         try {
-            new DepPlaceholderAPI().register();
+            DepPlaceholderAPI expansion = new DepPlaceholderAPI();
+            if (expansion.register())
+                removeExpansion = expansion::unregister;
         } catch (NoClassDefFoundError e) {
             //No placeholder api :(
         }
     }
 
+    // Help entries outlive the plugin. A core-owned description keeps the old PluginCommand
+    // and its class loader out of the help index. Never insert this descriptor into the command map.
+    private void registerCommandHelp() {
+        PluginCommand command = getCommand("betterrtp");
+        if (command == null || command.getPlugin() != this)
+            return;
+        HelpTopic existing = Bukkit.getHelpMap().getHelpTopic("/" + command.getLabel());
+        if (existing != null) {
+            // Only replace our own disabled command's stale generic help on upgrades.
+            if (!(existing instanceof GenericCommandHelpTopic) || existing.canSee(Bukkit.getConsoleSender()))
+                return;
+            Bukkit.getHelpMap().getHelpTopics().remove(existing);
+        }
+        FormattedCommandAlias description = new FormattedCommandAlias(command.getLabel(), new String[0]);
+        description.setDescription(command.getDescription());
+        description.setUsage(command.getUsage());
+        description.setPermission(command.getPermission());
+        description.setAliases(List.copyOf(command.getAliases()));
+        // GenericCommandHelpTopic.canSee checks isRegistered. Command.register only associates
+        // the descriptor with the map. CommandMap.register would change actual command routing.
+        description.register(Bukkit.getCommandMap());
+        Bukkit.getHelpMap().addTopic(new GenericCommandHelpTopic(description));
+    }
+
     @Override
     public void onDisable() {
+        RTP.getTeleport().close();
+        RTP.getEntry().close();
+        cooldowns.close();
+        RTP.getGroups().clear();
+        if (ownerTime != null) ownerTime.clear();
+        if (landsBuffer != null) landsBuffer.close();
+        if (metrics != null)
+            metrics.close();
+        if (removeExpansion != null && Bukkit.getPluginManager().isPluginEnabled("PlaceholderAPI")) {
+            removeExpansion.run();
+            removeExpansion = null;
+        }
         invs.closeAll();
         queue.unload();
         rtpLogger.unload();
@@ -95,26 +150,35 @@ public class BetterRTP extends JavaPlugin {
     }
 
     public void reload(CommandSender sendi) {
-        invs.closeAll();
-        loadAll();
-        MessagesCore.RELOAD.send(sendi);
+        if (loadAll(true)) MessagesCore.RELOAD.send(sendi);
+        else sendi.sendMessage("BetterRTP 重载失败，保留上次生效的配置。请检查 config.yml 和控制台错误。");
     }
 
     //(Re)Load all plugin systems/files/cache
-    private void loadAll() {
+    private boolean loadAll(boolean reloading) {
+        if (!files.tryLoadAll()) return false;
+        if (reloading) invs.closeAll();
         playerDataManager.clear();
-        files.loadAll();
         settings.load();
         cooldowns.load();
         databaseHandler.load();
         rtpLogger.setup(this);
         invs.load();
         RTP.load();
+        if (REGIONPLUGINS.LANDS.isEnabled()) {
+            if (landsBuffer == null || landsBuffer.isClosed()) landsBuffer = new LandsBuffer(this);
+            var landing = RTP.getNewcomerLanding();
+            landsBuffer.reload(landing.buffer() == 0 || landing.limit() == 0 ? java.util.Set.of() : landing.worlds());
+        } else if (landsBuffer != null) {
+            landsBuffer.close();
+            landsBuffer = null;
+        }
         cmd.load();
         listener.load();
         eco.load();
         perms.register();
         queue.load();
+        return true;
     }
 
     public static void debug(String str) {

@@ -19,11 +19,12 @@ public class Join {
 
     static void event(PlayerJoinEvent e) {
         Player p = e.getPlayer();
+        getPl().getRTP().getTeleport().joined(p);
         updater(p);
-        AsyncHandler.async(() -> {
-                getPl().getCooldowns().loadPlayer(p);
-            });
-        rtpOnFirstJoin(p);
+        boolean first = getPl().getSettings().isRtpOnFirstJoin_Enabled() && !p.hasPlayedBefore();
+        getPl().getCooldowns().requestLoad(p, first ? () -> AsyncHandler.syncAtEntity(p, () -> {
+            if (p.isOnline()) rtpOnFirstJoin(p);
+        }) : null);
     }
 
     //Updater
@@ -41,7 +42,7 @@ public class Join {
 
     //RTP on first join
     private static void rtpOnFirstJoin(Player p) {
-        if (getPl().getSettings().isRtpOnFirstJoin_Enabled() && !p.hasPlayedBefore())
+        if (getPl().getSettings().isRtpOnFirstJoin_Enabled())
             HelperRTP.tp(p, Bukkit.getConsoleSender(),
                     Bukkit.getWorld(getPl().getSettings().getRtpOnFirstJoin_World()),
                     null, RTP_TYPE.JOIN, true, true);

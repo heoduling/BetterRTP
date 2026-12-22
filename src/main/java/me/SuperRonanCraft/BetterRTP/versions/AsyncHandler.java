@@ -13,6 +13,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BooleanSupplier;
 
 public final class AsyncHandler {
 
@@ -121,6 +122,10 @@ public final class AsyncHandler {
     }
 
     public static CompletableFuture<Boolean> teleportAsync(Entity entity, Location location) {
+        return teleportAsync(entity, location, () -> true);
+    }
+
+    public static CompletableFuture<Boolean> teleportAsync(Entity entity, Location location, BooleanSupplier beforeSubmit) {
         CompletableFuture<Boolean> result = new CompletableFuture<>();
         if (shuttingDown) {
             result.cancel(false);
@@ -129,11 +134,11 @@ public final class AsyncHandler {
 
         Location destination = location.clone();
         Runnable teleport = () -> {
-            if (shuttingDown || !entity.isValid()) {
-                result.complete(false);
-                return;
-            }
             try {
+                if (shuttingDown || !entity.isValid() || !beforeSubmit.getAsBoolean()) {
+                    result.complete(false);
+                    return;
+                }
                 entity.teleportAsync(destination).whenComplete((success, error) -> {
                     if (error != null)
                         result.completeExceptionally(error);

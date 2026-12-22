@@ -12,12 +12,14 @@ public class FileOther {
 
     List<FILETYPE> types = new ArrayList<>();
 
-    void load() {
+    boolean load() {
+        if (!FILETYPE.CONFIG.loadMain()) return false;
         types.clear();
         for (FILETYPE type : FILETYPE.values()) {
-            type.load();
+            if (type != FILETYPE.CONFIG) type.load();
             types.add(type);
         }
+        return true;
     }
 
     public enum FILETYPE implements FileData {
@@ -30,7 +32,8 @@ public class FileOther {
         ;
 
         private final String fileName;
-        private final YamlConfiguration config = new YamlConfiguration();
+        private volatile YamlConfiguration config = new YamlConfiguration();
+        private boolean initialized;
         private final File file;
 
         FILETYPE(String str) {
@@ -41,6 +44,25 @@ public class FileOther {
         @Override
         public Plugin plugin() {
             return BetterRTP.getInstance();
+        }
+
+        @Override
+        public void load() {
+            if (this == CONFIG) loadMain();
+            else FileData.super.load();
+        }
+
+        private boolean loadMain() {
+            try {
+                config = MainConfig.read(this, !initialized);
+                initialized = true;
+                return true;
+            } catch (Exception error) {
+                String action = initialized ? "重载失败，保留上次生效的完整配置。" : "配置无法安全读取，停止启用 BetterRTP。";
+                plugin().getLogger().log(java.util.logging.Level.SEVERE,
+                        "Could not load or save config.yml. " + action, error);
+                return false;
+            }
         }
 
         //PUBLIC

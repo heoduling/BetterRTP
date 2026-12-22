@@ -30,6 +30,10 @@ class RTPDelay implements Listener {
             task = AsyncHandler.syncAtEntityLater(rtp.getPlayer(), run(sendi, this), delay * 20L);
             if (cancelOnMove || cancelOnDamage)
                 Bukkit.getPluginManager().registerEvents(this, BetterRTP.getInstance());
+        } else {
+            getPl().getPInfo().getRtping().remove(rtp.getPlayer());
+            if (rtp.getWorldPlayer().getPlayerInfo() instanceof SurvivalEntry.EntryRequest entry)
+                entry.failed(rtp.getPlayer());
         }
     }
 
@@ -62,8 +66,6 @@ class RTPDelay implements Listener {
             task.cancel();
         HandlerList.unregisterAll(this);
         getPl().getRTP().getTeleport().cancelledTeleport(rtp.getPlayer());
-        //getPl().getEco().unCharge(rtp.getPlayer(), rtp.pWorld);
-        getPl().getCooldowns().removeCooldown(rtp.getPlayer(), rtp.worldPlayer.getWorld());
         getPl().getPInfo().getRtping().remove(rtp.getPlayer());
         Bukkit.getServer().getPluginManager().callEvent(new RTP_CancelledEvent(rtp.getPlayer()));
     }

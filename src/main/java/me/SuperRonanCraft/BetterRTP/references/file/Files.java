@@ -13,8 +13,13 @@ public class Files {
     }
 
     public void loadAll() {
-        basics.load();
+        tryLoadAll();
+    }
+
+    public boolean tryLoadAll() {
+        if (!basics.load()) return false;
         langFile.load();
+        return true;
     }
 }
 
